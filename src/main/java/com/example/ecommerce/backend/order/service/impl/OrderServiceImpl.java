@@ -77,14 +77,74 @@ public class OrderServiceImpl implements OrderService {
             order.getItems().add(toOrderItem(order, cartItem));
         });
 
-        order.setTotalAmount(calculateTotalAmount(order));
+        // Calculate the raw total first
+        double subTotal = calculateTotalAmount(order);
+
+        // Feature 2: Apply Discount
+        double discount = 0.0;
+        if (request.couponCode() != null && !request.couponCode().isBlank()) {
+            discount = calculateCouponDiscount(request.couponCode(), subTotal);
+        }
+
+        order.setTotalAmount(subTotal - discount);
+
         Order savedOrder = orderRepository.saveAndFlush(order);
         cartService.clearCart(userId, cart.getId());
         PaymentResponse paymentResponse = paymentService.initiatePayment(savedOrder.getId());
 
-        log.info("Checkout completed for userId={}, cartId={}, orderId={}", userId, cart.getId(), savedOrder.getId());
+        log.info("Checkout completed for userId={}, orderId={}, discount={}",
+                userId, savedOrder.getId(), discount);
+
         return new OrderCheckoutResponse(orderMapper.toResponse(savedOrder), paymentResponse);
     }
+
+    /**
+     * Calculates discount based on business rules:
+     * DESH10: 10% (cap 100) | NINE11: 11% (cap 200) | MIND20: 20% (cap 1000)
+     */
+    private double calculateCouponDiscount(String code, double subTotal) {
+        return switch (code.toUpperCase()) {
+            case "DESH10" -> Math.min(subTotal * 0.10, 100.0);
+            case "NINE11" -> Math.min(subTotal * 0.11, 200.0);
+            case "MIND20" -> Math.min(subTotal * 0.20, 1000.0);
+            default -> throw new ResourceConflictException("Invalid coupon code: " + code);
+        };
+    }
+//    @Override
+//    @Transactional
+//    public OrderCheckoutResponse placeOrder(Long userId, CreateOrderRequest request) {
+//        log.info("Starting checkout for userId={}, cartId={}", userId, request.cartId());
+//
+//        Cart cart = cartRepository.findById(request.cartId())
+//                .orElseThrow(() -> new EntityNotFoundException("Cart not found: " + request.cartId()));
+//
+//        validateCartOwnership(cart, userId);
+//        validateCartHasItems(cart);
+//
+//        Order order = Order.builder()
+//                .orderNumber(UUID.randomUUID())
+//                .userId(userId)
+//                .status(OrderStatus.CONFIRMED)
+//                .totalAmount(0.0)
+//                .createdBy(userId)
+//                .modifiedBy(userId)
+//                .build();
+//
+//        cart.getItems().forEach(cartItem -> {
+//            Product product = cartItem.getProduct();
+//            validateActiveProduct(product);
+//            reserveInventory(product.getId(), cartItem.getQuantity());
+//            order.getItems().add(toOrderItem(order, cartItem));
+//        });
+//
+//        order.setTotalAmount(calculateTotalAmount(order));
+//        Order savedOrder = orderRepository.saveAndFlush(order);
+//        cartService.clearCart(userId, cart.getId());
+//        PaymentResponse paymentResponse = paymentService.initiatePayment(savedOrder.getId());
+//
+//        log.info("Checkout completed for userId={}, cartId={}, orderId={}", userId, cart.getId(), savedOrder.getId());
+//        return new OrderCheckoutResponse(orderMapper.toResponse(savedOrder), paymentResponse);
+//    }
 
     @Override
     @Transactional
@@ -177,4 +237,6 @@ public class OrderServiceImpl implements OrderService {
                 .mapToDouble(OrderItem::getTotalPrice)
                 .sum();
     }
+
+
 }
